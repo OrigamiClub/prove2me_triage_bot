@@ -17,13 +17,13 @@ Each run (every 30 min via GitHub Actions, or manually) looks at every **open** 
 | Forwarded issue gets new comments | Relays them to the dev issue. |
 | Dev issue closed | Tells the reporter it was resolved / not planned, labels `triage: resolved` (closing optional). |
 
-The private dev tracker is never linked from public comments. Add `triage: skip` to any feedback issue to make the bot ignore it.
+The private dev tracker is never linked or numbered in public comments (including hidden state). Add `triage: skip` to any feedback issue to make the bot ignore it.
 
 State is stored in hidden `<!-- prove2me-triage-bot {...} -->` markers in the bot's own comments and dev issue bodies, so runs are idempotent and need no database.
 
 ## Setup
 
-1. **Token** — repo secret `TRIAGE_GITHUB_TOKEN`: fine-grained PAT (or GitHub App token) with *Issues: read & write* on both `prove2me/prove2me_feedback` and `shuzechen/Prove2me`. Comments appear as the token's owner, so a dedicated bot account is recommended.
+1. **Tokens** — fine-grained PATs are limited to one owner, so use two repo secrets: `FEEDBACK_GITHUB_TOKEN` (*Issues: read & write* on `prove2me/prove2me_feedback`) and `DEV_GITHUB_TOKEN` (*Issues: read & write* on `shuzechen/Prove2me`). A single classic PAT can go in `TRIAGE_GITHUB_TOKEN` instead. Comments appear as the token's owner, so a dedicated bot account is recommended. Only comments by that account are trusted as bot state; if it's a GitHub App token, set repo variable `BOT_LOGIN` (e.g. `my-app[bot]`).
 2. **LLM key** — repo secret `ANTHROPIC_API_KEY` (default) or `OPENAI_API_KEY` with repo variable `LLM_PROVIDER=openai`. Optional `LLM_MODEL`.
 3. **Go live** — runs are dry-run by default (report in the Actions job summary, nothing posted). Review a dry run, then set repo variable `DRY_RUN=false`, or trigger the workflow manually with `live` checked.
 

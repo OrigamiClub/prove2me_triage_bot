@@ -29,6 +29,9 @@ jobs:
       - name: Run triage
         env:
           GITHUB_TOKEN: ${{ secrets.TRIAGE_GITHUB_TOKEN }}
+          FEEDBACK_GITHUB_TOKEN: ${{ secrets.FEEDBACK_GITHUB_TOKEN }}
+          DEV_GITHUB_TOKEN: ${{ secrets.DEV_GITHUB_TOKEN }}
+          BOT_LOGIN: ${{ vars.BOT_LOGIN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'anthropic' }}
@@ -41,10 +44,12 @@ jobs:
           CLOSE_WHEN_RESOLVED: ${{ vars.CLOSE_WHEN_RESOLVED || 'false' }}
           MIN_CONFIDENCE: ${{ vars.MIN_CONFIDENCE || '0.6' }}
           MAX_ISSUES_PER_RUN: ${{ vars.MAX_ISSUES_PER_RUN || '30' }}
+          INPUT_ISSUE: ${{ inputs.issue }}
+          INPUT_LIVE: ${{ inputs.live }}
         run: |
           args=()
-          if [ -n "${{ inputs.issue }}" ]; then args+=(--issue "${{ inputs.issue }}"); fi
-          if [ "${{ inputs.live }}" = "true" ]; then args+=(--live); fi
+          if [ -n "$INPUT_ISSUE" ]; then args+=(--issue "$INPUT_ISSUE"); fi
+          if [ "$INPUT_LIVE" = "true" ]; then args+=(--live); fi
           python -m prove2me_triage "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
