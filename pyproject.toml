@@ -1,0 +1,19 @@
+[project]
+name = "prove2me-triage"
+version = "0.1.0"
+description = "LLM triage bot that forwards Prove2Me feedback issues to the developer tracker"
+requires-python = ">=3.10"
+dependencies = ["requests>=2.31"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+prove2me-triage = "prove2me_triage.__main__:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["prove2me_triage"]
