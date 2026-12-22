@@ -39,6 +39,12 @@ class GitHub:
             params = None
         return items
 
+    def whoami(self) -> str | None:
+        try:
+            return self._request("GET", "/user").json()["login"]
+        except GitHubError:
+            return None
+
     def list_issues(self, repo: str, state: str = "all") -> list[dict]:
         issues = self._paginate(f"/repos/{repo}/issues", {"state": state, "direction": "asc"})
         return [i for i in issues if "pull_request" not in i]

@@ -24,6 +24,7 @@ class Config:
     close_when_resolved: bool
     min_confidence: float
     max_issues_per_run: int
+    bot_login: str | None = None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -45,4 +46,5 @@ class Config:
             close_when_resolved=_bool("CLOSE_WHEN_RESOLVED", False),
             min_confidence=float(os.environ.get("MIN_CONFIDENCE", "0.6")),
             max_issues_per_run=int(os.environ.get("MAX_ISSUES_PER_RUN", "30")),
+            bot_login=os.environ.get("BOT_LOGIN") or None,
         )

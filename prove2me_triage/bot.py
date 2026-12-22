@@ -42,6 +42,16 @@ class Bot:
         self.warnings: list[str] = []
         self._dry_counter = 0
         self._ensured: set[tuple[str, str]] = set()
+        # Only markers in comments authored by this login are trusted as bot state.
+        self.bot_login = cfg.bot_login or (feedback_gh.whoami() if not cfg.dry_run else None)
+        if not cfg.dry_run and not self.bot_login:
+            raise RuntimeError("Cannot determine the bot's GitHub login; set BOT_LOGIN (e.g. 'my-app[bot]').")
+
+    def _is_bot(self, c: dict) -> bool:
+        return c["user"]["login"] == self.bot_login
+
+    def _state_comments(self, comments: list[dict]) -> list[dict]:
+        return [c for c in comments if self._is_bot(c) and st.has_marker(c.get("body"))]
 
     # ---------- write layer (no-ops in dry run) ----------
     def _act(self, entry: Entry, text: str) -> bool:
@@ -104,6 +114,7 @@ class Bot:
             if meta and isinstance(meta.get("feedback"), int):
                 self.fb_to_dev[meta["feedback"]] = d["number"]
         self.status: dict[int, str] = {}  # feedback number -> latest bot status (updated as we go)
+        self.dup_of: dict[int, int] = {}  # feedback number -> feedback number it duplicates
 
         todo = [i for i in fb_issues if i["state"] == "open" and (not only or i["number"] in only)]
         self.comments = {
@@ -111,9 +122,12 @@ class Bot:
             for i in todo
         }
         for issue in todo:
-            bot_comments = [c for c in self.comments[issue["number"]] if st.has_marker(c.get("body"))]
+            bot_comments = self._state_comments(self.comments[issue["number"]])
             if bot_comments:
-                self.status[issue["number"]] = st.parse(bot_comments[-1]["body"]).get("status", "")
+                s = st.parse(bot_comments[-1]["body"])
+                self.status[issue["number"]] = s.get("status", "")
+                if isinstance(s.get("duplicate_of"), int):
+                    self.dup_of[issue["number"]] = s["duplicate_of"]
 
         triaged = 0
         for issue in todo:
@@ -130,8 +144,8 @@ class Bot:
         if labels & SKIP_LABELS:
             return False
         comments = self.comments[n]
-        bot_comments = [c for c in comments if st.has_marker(c.get("body"))]
-        human = [c for c in comments if not st.has_marker(c.get("body")) and not c["user"]["login"].endswith("[bot]")]
+        bot_comments = self._state_comments(comments)
+        human = [c for c in comments if not self._is_bot(c) and not c["user"]["login"].endswith("[bot]")]
         last = bot_comments[-1] if bot_comments else None
         state = st.parse(last["body"]) if last else None
 
@@ -146,16 +160,17 @@ class Bot:
         if status == "needs_info" and (new_human or body_changed) and allow_triage:
             self.triage(issue, human, state=state)
             return True
-        if status == "accepted":
+        if status in ("accepted", "resolved"):
             self.follow_up(issue, last, state, new_human, body_changed)
         return False
 
     # ---------- triage ----------
-    def candidates(self, issue: dict) -> list[dict]:
+    def candidates(self, issue: dict, human: list[dict]) -> list[dict]:
         n = issue["number"]
         pool: dict[str, dict] = {}
         for m, other in self.fb_issues.items():
-            if m == n:
+            # Only older reports or already-forwarded ones can be duplicate targets, so duplicates never form cycles.
+            if m == n or (m > n and m not in self.fb_to_dev):
                 continue
             status = self.status.get(m) or ("closed" if other["state"] == "closed" else "untriaged")
             if m in self.fb_to_dev:
@@ -165,7 +180,7 @@ class Bot:
         for m, d in self.dev_issues.items():
             if m not in mirrored:
                 pool[f"dev#{m}"] = {"key": f"dev#{m}", "status": f"developer tracker, {d['state']}", "title": d["title"], "body": d.get("body")}
-        query = f"{issue['title']}\n{issue.get('body') or ''}"
+        query = "\n".join([issue["title"], issue.get("body") or ""] + [c.get("body") or "" for c in human])
         ranked = rank(query, {k: f"{v['title']}\n{v['body'] or ''}" for k, v in pool.items()}, MAX_CANDIDATES)
         return [pool[k] for k, score in ranked if score >= MIN_SIMILARITY]
 
@@ -173,7 +188,7 @@ class Bot:
         n = issue["number"]
         entry = Entry(n, issue["title"], "")
         self.entries.append(entry)
-        cands = self.candidates(issue)
+        cands = self.candidates(issue, human)
         if self.llm is None:
             entry.outcome, entry.detail = "skipped", "no LLM configured"
             return
@@ -205,7 +220,7 @@ class Bot:
                 entry, n,
                 f"{reply}\n\n**Status:** forwarded to the Prove2Me developers "
                 f"(triaged as {d.category}, {d.priority} priority). We'll post here when there's progress.",
-                {**new_state, "status": "accepted", "dev_issue": dev_no},
+                {**new_state, "status": "accepted"},
             )
             self._fb_label(entry, n, "accepted", cat_label, removed)
         elif d.verdict == "needs_info":
@@ -224,7 +239,9 @@ class Bot:
             self.status[n] = "duplicate"
             target = d.duplicate_of
             kind, num = target.split("#")
-            dev_no = int(num) if kind == "dev" else self.fb_to_dev.get(int(num))
+            dev_no = int(num) if kind == "dev" else self._root_dev(int(num))
+            if kind == "feedback":
+                self.dup_of[n] = int(num)
             if dev_no is not None:
                 extra = f"\n\nNew details:\n{d.new_info_for_devs}" if d.new_info_for_devs else ""
                 self._dev_comment(
@@ -238,7 +255,7 @@ class Bot:
                 f"{reply}\n\nThis looks like a duplicate of {where}"
                 + (", so we've added your details there for the developers." if dev_no is not None else ".")
                 + " If you think it's a different problem, reply here and explain the difference.",
-                {**new_state, "status": "duplicate", "duplicate_of": target, "dev_issue": dev_no},
+                {**new_state, "status": "duplicate", "duplicate_of": int(num) if kind == "feedback" else None},
             )
             self._fb_label(entry, n, "duplicate", [], removed)
             if self.cfg.close_duplicates:
@@ -255,6 +272,13 @@ class Bot:
             self._fb_label(entry, n, "invalid", [], removed)
             if self.cfg.close_invalid:
                 self._fb_close(entry, n, "not_planned")
+
+    def _root_dev(self, m: int):
+        seen = set()
+        while m not in self.fb_to_dev and m in self.dup_of and m not in seen:
+            seen.add(m)
+            m = self.dup_of[m]
+        return self.fb_to_dev.get(m)
 
     def forward(self, entry: Entry, issue: dict, d: Decision):
         n = issue["number"]
@@ -274,7 +298,7 @@ class Bot:
     # ---------- follow-up on forwarded issues ----------
     def follow_up(self, issue: dict, last: dict, state: dict, new_human: list[dict], body_changed: bool) -> None:
         n = issue["number"]
-        dev_no = state.get("dev_issue") or self.fb_to_dev.get(n)
+        dev_no = self.fb_to_dev.get(n)
         if not isinstance(dev_no, int):
             return
         entry = Entry(n, issue["title"], "follow-up")
@@ -289,7 +313,7 @@ class Bot:
             self._save_state_silently(entry, last, state)
 
         dev = self.dev_issues.get(dev_no)
-        if dev and dev["state"] == "closed":
+        if state.get("status") == "accepted" and dev and dev["state"] == "closed":
             if dev.get("state_reason") == "not_planned":
                 msg = "The developers have decided not to pursue this for now. Thanks again for the report."
             else:
