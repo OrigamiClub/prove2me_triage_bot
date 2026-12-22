@@ -43,7 +43,7 @@ class Bot:
         self._dry_counter = 0
         self._ensured: set[tuple[str, str]] = set()
         # Only markers in comments authored by this login are trusted as bot state.
-        self.bot_login = cfg.bot_login or (feedback_gh.whoami() if not cfg.dry_run else None)
+        self.bot_login = cfg.bot_login or feedback_gh.whoami()
         if not cfg.dry_run and not self.bot_login:
             raise RuntimeError("Cannot determine the bot's GitHub login; set BOT_LOGIN (e.g. 'my-app[bot]').")
 
@@ -145,7 +145,8 @@ class Bot:
             return False
         comments = self.comments[n]
         bot_comments = self._state_comments(comments)
-        human = [c for c in comments if not self._is_bot(c) and not c["user"]["login"].endswith("[bot]")]
+        state_ids = {c["id"] for c in bot_comments}
+        human = [c for c in comments if c["id"] not in state_ids and not c["user"]["login"].endswith("[bot]")]
         last = bot_comments[-1] if bot_comments else None
         state = st.parse(last["body"]) if last else None
 

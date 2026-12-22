@@ -242,3 +242,21 @@ def test_reply_after_resolution_is_relayed():
     Bot(cfg(), fb, dev, FakeLLM({})).run()
     assert any(c[0] == "comment" and "still broken" in c[2] for c in dev.calls)
     assert len([c for c in fb.calls if c[0] == "comment" and "resolved" in c[2]]) == 1
+
+
+def test_unmarked_comment_from_bot_account_counts_as_human():
+    fb = FakeGitHub([make_issue(1, "It broke", "help")])
+    dev = FakeGitHub()
+    Bot(cfg(), fb, dev, FakeLLM({1: {"verdict": "needs_info"}})).run()
+    fb.comments[1].append(make_comment("maintainer note: submission abc-123", user="triage-bot"))
+    llm = FakeLLM({})
+    Bot(cfg(), fb, dev, llm).run()
+    assert len(llm.prompts) == 1 and "abc-123" in llm.prompts[0]
+
+
+def test_dry_run_reads_existing_state():
+    fb = FakeGitHub([make_issue(1, "Verifier crash", "details")])
+    Bot(cfg(), fb, FakeGitHub(), FakeLLM({})).run()
+    llm = FakeLLM({})
+    Bot(cfg(dry_run=True), fb, FakeGitHub(), llm).run()
+    assert not llm.prompts
